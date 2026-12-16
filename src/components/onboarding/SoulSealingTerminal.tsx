@@ -1,359 +1,217 @@
-import { Compass, KeyRound, Lock, ShieldAlert, Sparkles } from 'lucide-react';
-import { useState } from 'react';
 import {
-  FACTORY_CHASSIS_PRESETS,
-  ORIGIN_BACKGROUNDS,
-} from '../../data/starterParts';
+  Anchor, ArrowLeft, ArrowRight, BatteryCharging, BookOpen, Castle, Check, Cog, Crown,
+  Dices, Feather, Fingerprint, KeyRound, Landmark, LockKeyhole, Maximize, Minimize,
+  Orbit, Shield, Sparkles, Swords, UserRound, UsersRound, Minus,
+  type LucideIcon,
+} from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { FACTORY_CHASSIS_PRESETS, ORIGIN_BACKGROUNDS } from '../../data/starterParts';
 import { useGameStore } from '../../store/useGameStore';
 import { OriginBackgroundId, OriginGender } from '../../types/character';
 import { BodyFrame } from '../../types/parts';
 import { RegionId } from '../../types/world';
+import './prologue.css';
 
-const START_REGIONS: {
-  id: RegionId;
-  name: string;
-  badge: string;
-  desc: string;
-  watch: string;
-}[] = [
-  {
-    id: 'port_nation',
-    name: '独立港口国 · 自由港',
-    badge: '推荐起航',
-    desc: '黑市押运车在雾夜翻覆于港郊。自由繁华、灰市零件齐全，附近便是废弃船坞。',
-    watch: '警戒 · 适中',
-  },
-  {
-    id: 'federation',
-    name: '文明联邦 · 白塔旧城',
-    badge: '潜行伪装',
-    desc: '私密沙龙的运货车在雨夜抛锚。礼教森严而暗流涌动，便于早日接触仿生与魔导工坊。',
-    watch: '警戒 · 较严',
-  },
-  {
-    id: 'empire',
-    name: '独裁帝国 · 边境驿站',
-    badge: '高危硬核',
-    desc: '押往皇都的贵族特供车队遭袭脱轨。奴隶制与铁幕戒严并行，却盛产重装军用件。',
-    watch: '警戒 · 极严',
-  },
-];
+const origins: Record<OriginBackgroundId, [string, LucideIcon]> = {
+  adventurer: ['冒险者', Swords],
+  mage_apprentice: ['魔导学徒', BookOpen],
+  port_mechanic: ['机械学徒', Cog],
+  fallen_noble: ['落难贵族', Crown],
+  custom: ['自定义', Feather],
+};
+
+const frames: Record<BodyFrame, [string, LucideIcon]> = {
+  petite: ['轻型侍从', Orbit],
+  standard: ['标准人偶', Cog],
+  tall: ['礼仪人偶', BatteryCharging],
+};
+
+const regions = [
+  { id: 'port_nation', title: '自由港', icon: Anchor, hint: '警戒适中', story: '押运车在港郊翻覆。穿过夜雾，就能看见灰市工坊和废弃船坞。' },
+  { id: 'federation', title: '文明联邦', icon: Landmark, hint: '警戒较严', story: '运货车在雨夜抛锚。白塔学院城戒备森严，城中藏着仿生与魔导工坊。' },
+  { id: 'empire', title: '独裁帝国', icon: Castle, hint: '警戒极严', story: '押往皇都的车队在途中脱轨。铁棘皇都实行戒严，重型军用零件却很常见。' },
+] as const;
+
+function Venus() {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+    <circle cx="12" cy="8" r="5"/><path d="M12 13v8M8.5 17.5h7"/>
+  </svg>;
+}
+
+function Mars() {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+    <circle cx="9.5" cy="14.5" r="5"/><path d="M13.2 10.8 20 4M14.5 4H20v5.5"/>
+  </svg>;
+}
+
+const genders = [['female', '女性', Venus], ['male', '男性', Mars], ['custom', '留白', Minus]] as const;
+
+function Crest() {
+  return <svg aria-hidden="true" viewBox="0 0 240 58" className="crest" fill="none" stroke="currentColor">
+    {[1, -1].map(sign => <g key={sign} transform={`translate(120 29) scale(${sign} 1)`}>
+      <path d="M21 0Q46 -14 73 -13L115 -18Q104 -7 79 -6L42 -3L24 4M27 6L89 -5Q77 5 55 5L32 9M27 11L63 7Q53 14 39 14H23" fill="currentColor" fillOpacity=".7"/>
+      <path d="M17 -17Q37 -10 60 -18M18 16Q32 22 46 17M22 -6L56 -12M18 0H35M0 -25L5 -18M0 25L5 18"/>
+    </g>)}
+    <circle cx="120" cy="29" r="20" strokeWidth="4" strokeDasharray="3.5 3.48"/>
+    <circle cx="120" cy="29" r="18"/><circle cx="120" cy="29" r="14"/>
+    <path d="M120 1L125 23L133 29L125 34L120 57L115 34L107 29L115 23Z" fill="#241f18"/>
+    <path d="M120 18L124 29L120 40L116 29Z" fill="#ffedb6"/>
+  </svg>;
+}
+
+function TextField({ label, icon: Icon, value, onChange, choices }: {
+  label: string; icon: LucideIcon; value: string; onChange: (v: string) => void; choices?: string[];
+}) {
+  function roll() {
+    const pool = choices?.filter(name => name !== value);
+    if (pool) {
+      if (pool.length) onChange(pool[Math.floor(Math.random() * pool.length)]);
+      return;
+    }
+    const base = Number(value.match(/^M-(\d+)$/)?.[1] ?? 0) % 1000;
+    onChange('M-' + String((base + 1 + Math.floor(Math.random() * 998)) % 1000).padStart(3, '0'));
+  }
+
+  return <div className="field">
+    <label><span><Icon/>{label}</span>
+      <input required maxLength={16} pattern=".*\S.*" title="请至少输入一个非空字符" value={value} autoComplete="off"
+        placeholder={'输入' + label} onChange={e => onChange(e.target.value)}/>
+    </label>
+    <button type="button" onClick={roll} title={'随机生成' + label} aria-label={'随机生成' + label}><Dices/></button>
+  </div>;
+}
+
+function FullscreenToggle() {
+  const [full, setFull] = useState(!!document.fullscreenElement);
+  useEffect(() => {
+    const sync = () => setFull(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
+  if (!document.fullscreenEnabled) return null;
+  const label = full ? '退出全屏' : '全屏显示';
+  function toggle() {
+    const request = full ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    request?.catch(() => setFull(!!document.fullscreenElement));
+  }
+  return <button className="full-toggle" type="button" title={label} aria-label={label} aria-pressed={full}
+    onClick={toggle}>
+    {full ? <Minimize/> : <Maximize/>}
+  </button>;
+}
 
 export function SoulSealingTerminal() {
-  const initializeGame = useGameStore((s) => s.initializeGame);
-
-  const [step, setStep] = useState<1 | 2>(1);
+  const initializeGame = useGameStore(s => s.initializeGame);
+  const [step, setStep] = useState(1);
   const [sealedTrueName, setSealedTrueName] = useState('林汐');
   const [activeName, setActiveName] = useState('艾莉娅');
   const [factoryCode, setFactoryCode] = useState('M-047');
   const [originGender, setOriginGender] = useState<OriginGender>('female');
-  const [originBackgroundId, setOriginBackgroundId] =
-    useState<OriginBackgroundId>('port_mechanic');
+  const [originBackgroundId, setOrigin] = useState<OriginBackgroundId>('port_mechanic');
   const [customOriginText, setCustomOriginText] = useState('');
-  const [startingFrame, setStartingFrame] = useState<BodyFrame>('standard');
-  const [startingRegionId, setStartingRegionId] = useState<RegionId>('port_nation');
-  const [sealingPhase, setSealingPhase] = useState<'idle' | 'encrypting' | 'breach'>('idle');
+  const [startingFrame, setFrame] = useState<BodyFrame>('standard');
+  const [startingRegionId, setRegion] = useState<RegionId>('port_nation');
+  const [sealing, setSealing] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  const origin = ORIGIN_BACKGROUNDS.find(o => o.id === originBackgroundId)!;
+  const frame = FACTORY_CHASSIS_PRESETS.find(f => f.frame === startingFrame)!;
+  const region = regions.find(r => r.id === startingRegionId)!;
 
-  const handleConfirm = () => {
-    setSealingPhase('encrypting');
-    setTimeout(() => setSealingPhase('breach'), 900);
-    setTimeout(() => {
-      initializeGame({
-        sealedTrueName,
-        activeName,
-        factoryCode,
-        originGender,
-        originBackgroundId,
-        customOriginText,
-        startingFrame,
-        startingRegionId,
-      });
-    }, 1850);
-  };
-
-  if (sealingPhase !== 'idle') {
-    return (
-      <div className="min-h-screen victorian-bg flex items-center justify-center p-6">
-        <div className="brass-panel max-w-lg w-full rounded-lg p-8 space-y-5">
-          <div className="flex items-center justify-between border-b border-brass-500/25 pb-3">
-            <span className="font-serif-display text-sm text-brass-300 tracking-widest">
-              出厂封存仪式 · CORE OS
-            </span>
-            <Lock className="w-4 h-4 text-brass-400 animate-pulse" />
-          </div>
-
-          <div className="space-y-2.5 text-sm text-slate-300">
-            <p className="flex justify-between">
-              <span className="text-slate-400">过往真名</span>
-              <span className="font-mono text-brass-300 bg-brass-500/15 px-2 py-0.5 rounded">
-                已封存 · 记忆锁死
-              </span>
-            </p>
-            <p className="flex justify-between">
-              <span className="text-slate-400">出厂铭刻</span>
-              <span className="font-mono text-slate-200">
-                {activeName} [{factoryCode}]
-              </span>
-            </p>
-          </div>
-
-          {sealingPhase === 'breach' && (
-            <div className="p-4 rounded border border-rose-500/60 bg-rose-950/35 text-rose-200 space-y-1.5 animate-bubble">
-              <div className="flex items-center gap-2 font-semibold text-rose-300 text-sm">
-                <ShieldAlert className="w-4 h-4" />
-                主控绑定锁已损毁
-              </div>
-              <p className="text-xs text-rose-200/80 leading-relaxed">
-                正在切入「自主存续与自我维护模式」……意识封锁层边缘检测到一道微弱裂隙。
-              </p>
-            </div>
-          )}
-        </div>
-      </div>
-    );
+  function goTo(page: number) {
+    if (page === step || !form.current) return;
+    if (page === 2 && !form.current.reportValidity()) return;
+    setStep(page);
+    form.current.focus({ preventScroll: true });
+    if (form.current.getBoundingClientRect().top < 0) form.current.scrollIntoView();
   }
 
-  return (
-    <div className="min-h-screen victorian-bg flex items-center justify-center p-4 md:p-8">
-      <div className="brass-panel max-w-4xl w-full rounded-xl overflow-hidden">
-        {/* 顶栏：维多利亚卷宗风 */}
-        <div className="px-7 py-5 border-b border-brass-500/25 bg-gradient-to-r from-[#141824] via-[#181d2b] to-[#121621] flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="text-[11px] uppercase tracking-[0.22em] text-brass-400/90 flex items-center gap-1.5">
-              <KeyRound className="w-3.5 h-3.5" /> 初始档案封装
-            </div>
-            <h1 className="font-serif-display text-2xl md:text-3xl text-brass-200 mt-1">
-              机械少女 · 觉醒序章
-            </h1>
-          </div>
+  useEffect(() => {
+    if (!sealing) return;
+    const timer = window.setTimeout(() => {
+      initializeGame({ sealedTrueName, activeName, factoryCode, originGender, originBackgroundId,
+        customOriginText, startingFrame, startingRegionId });
+    }, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 150 : 1700);
+    return () => window.clearTimeout(timer);
+  }, [sealing, initializeGame, sealedTrueName, activeName, factoryCode, originGender,
+    originBackgroundId, customOriginText, startingFrame, startingRegionId]);
 
-          {/* 两步精致指示器 */}
-          <div className="flex items-center gap-2 text-xs">
-            <button
-              type="button"
-              onClick={() => setStep(1)}
-              className={`px-3.5 py-1.5 rounded-full border transition ${
-                step === 1
-                  ? 'border-brass-400 bg-brass-500/20 text-brass-200'
-                  : 'border-slate-700/80 text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Ⅰ · 封存过往
-            </button>
-            <span className="text-brass-500/50">—</span>
-            <button
-              type="button"
-              onClick={() => setStep(2)}
-              className={`px-3.5 py-1.5 rounded-full border transition ${
-                step === 2
-                  ? 'border-brass-400 bg-brass-500/20 text-brass-200'
-                  : 'border-slate-700/80 text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Ⅱ · 躯壳与起航
-            </button>
-          </div>
-        </div>
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (step === 1) goTo(2);
+    else setSealing(true);
+  }
 
-        <div className="p-7">
-          {step === 1 ? (
-            <div className="space-y-6">
-              <p className="text-xs text-slate-400 leading-relaxed border-l-2 border-brass-500/60 pl-3">
-                你曾拥有血肉与体温，却在落入禁忌工坊后被改造成冰冷的机械人偶。以下过往将在启动瞬间被深锁于核心深处——唯有在漫长旅途中，你才会一点点拼回真相。
-              </p>
-
-              {/* 姓名与性别 */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs text-brass-300 flex items-center gap-1.5">
-                    <Lock className="w-3.5 h-3.5" /> 封存真名（过往姓名）
-                  </label>
-                  <input
-                    value={sealedTrueName}
-                    onChange={(e) => setSealedTrueName(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded bg-[#090c13] border border-brass-500/25 focus:border-brass-400 outline-none text-sm text-slate-100"
-                    placeholder="改造前的名字"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs text-brass-300">现用名与出厂代号</label>
-                  <div className="grid grid-cols-5 gap-2">
-                    <input
-                      value={activeName}
-                      onChange={(e) => setActiveName(e.target.value)}
-                      className="col-span-3 px-3 py-2.5 rounded bg-[#090c13] border border-brass-500/25 focus:border-brass-400 outline-none text-sm"
-                      placeholder="现用名"
-                    />
-                    <input
-                      value={factoryCode}
-                      onChange={(e) => setFactoryCode(e.target.value)}
-                      className="col-span-2 px-2.5 py-2.5 rounded bg-[#090c13] border border-brass-500/25 focus:border-brass-400 outline-none text-sm font-mono text-brass-200 text-center"
-                      placeholder="M-047"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs text-brass-300">昔日性别</label>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(
-                      [
-                        { id: 'female', label: '女性' },
-                        { id: 'male', label: '男性' },
-                        { id: 'custom', label: '留白' },
-                      ] as const
-                    ).map((g) => (
-                      <button
-                        key={g.id}
-                        type="button"
-                        onClick={() => setOriginGender(g.id)}
-                        className={`py-2.5 rounded text-xs font-medium border transition ${
-                          originGender === g.id
-                            ? 'border-brass-400 bg-brass-500/20 text-brass-200'
-                            : 'border-slate-800 bg-[#0b0e16] text-slate-400 hover:border-slate-600'
-                        }`}
-                      >
-                        {g.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* 封存原身份 */}
-              <div className="space-y-2.5">
-                <div className="text-xs text-brass-300 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5" /> 封存身世（残存微弱的潜意识习惯）
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-5 gap-2.5">
-                  {ORIGIN_BACKGROUNDS.map((bg) => (
-                    <button
-                      key={bg.id}
-                      type="button"
-                      onClick={() => setOriginBackgroundId(bg.id)}
-                      className={`text-left p-3.5 rounded-lg border transition flex flex-col justify-between ${
-                        originBackgroundId === bg.id
-                          ? 'border-brass-400 bg-brass-500/15'
-                          : 'border-slate-800/90 bg-[#0c1019]/80 hover:border-slate-600'
-                      }`}
-                    >
-                      <div>
-                        <div className="text-xs font-semibold text-slate-100">{bg.label}</div>
-                        <p className="text-[11px] text-slate-400 mt-1.5 leading-relaxed">
-                          {bg.summary}
-                        </p>
-                      </div>
-                      <div className="text-[10px] text-sky-300/90 mt-2.5 pt-2 border-t border-slate-800/80">
-                        {bg.bonusDesc}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-                {originBackgroundId === 'custom' && (
-                  <input
-                    value={customOriginText}
-                    onChange={(e) => setCustomOriginText(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded bg-[#090c13] border border-brass-500/35 text-sm outline-none"
-                    placeholder="用一句话写下被改造前的身份，它将被加密封存于核心深处……"
-                  />
-                )}
-              </div>
-
-              <div className="flex justify-end pt-2">
-                <button
-                  type="button"
-                  onClick={() => setStep(2)}
-                  className="brass-btn px-7 py-2.5 rounded-md text-sm font-semibold"
-                >
-                  下一步：选定躯壳与起航地 →
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-6">
-              {/* 出厂躯壳 */}
-              <div className="space-y-2.5">
-                <div className="text-xs text-brass-300">出厂基础躯壳（后期可随心改装换骨）</div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {FACTORY_CHASSIS_PRESETS.map((preset) => (
-                    <button
-                      key={preset.frame}
-                      type="button"
-                      onClick={() => setStartingFrame(preset.frame)}
-                      className={`text-left p-4 rounded-lg border transition ${
-                        startingFrame === preset.frame
-                          ? 'border-sky-400/80 bg-sky-950/30'
-                          : 'border-slate-800 bg-[#0c1019]/80 hover:border-slate-600'
-                      }`}
-                    >
-                      <div className="font-serif-display text-sm text-brass-200">
-                        {preset.label}
-                      </div>
-                      <div className="text-xs text-sky-300 mt-1.5">
-                        {preset.heightDesc} · {preset.weightDesc}
-                      </div>
-                      <div className="text-xs text-amber-300/90 mt-0.5">{preset.heartLabel}</div>
-                      <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">
-                        {preset.summary}
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* 起航地点 */}
-              <div className="space-y-2.5">
-                <div className="text-xs text-brass-300 flex items-center gap-1.5">
-                  <Compass className="w-3.5 h-3.5" /> 脱轨起航地点
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {START_REGIONS.map((reg) => (
-                    <button
-                      key={reg.id}
-                      type="button"
-                      onClick={() => setStartingRegionId(reg.id)}
-                      className={`text-left p-4 rounded-lg border transition ${
-                        startingRegionId === reg.id
-                          ? 'border-brass-400 bg-brass-500/15'
-                          : 'border-slate-800 bg-[#0c1019]/80 hover:border-slate-600'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-serif-display text-sm text-slate-100">
-                          {reg.name}
-                        </span>
-                        <span className="text-[10px] px-2 py-0.5 rounded bg-brass-500/15 text-brass-300">
-                          {reg.badge}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-rose-300/90 mt-1">{reg.watch}</div>
-                      <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">{reg.desc}</p>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between pt-2 border-t border-brass-500/20">
-                <button
-                  type="button"
-                  onClick={() => setStep(1)}
-                  className="px-4 py-2 rounded text-xs text-slate-400 hover:text-brass-200 transition"
-                >
-                  ← 返回修改过往
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirm}
-                  className="brass-btn px-8 py-2.5 rounded-md text-sm font-semibold"
-                >
-                  封存记忆 · 唤醒机体
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+  return <main className="prologue">
+    <div className="portrait">
+      <div className="dust" aria-hidden="true">{Array.from({length: 18}, (_, i) => <i key={i} style={{
+        left: (i * 37 % 97) + '%', top: (i * 49 % 93) + '%', animationDelay: -i * 1.2 + 's'
+      }}/>)}</div>
+      <div className="wordmark">
+        <Crest/>
+        <h1>机械少女</h1>
+        <p lang="en">MECHANICAL GIRL</p>
+        <div>当齿轮再次转动，你还记得自己的名字吗？</div>
       </div>
     </div>
-  );
+    <FullscreenToggle/>
+    {sealing ? <section className="awakening" role="status">
+      <Cog size={58}/><h2>记忆已封存</h2><p>{activeName} · {factoryCode}</p>
+      <span>主控绑定锁已损毁，正在切换至自主存续模式…</span>
+    </section> : <form ref={form} onSubmit={submit} className="archive" tabIndex={-1} aria-label="初始档案">
+      <header><p lang="en">PROLOGUE</p><h2>觉醒序章</h2></header>
+      <nav aria-label="建档步骤">
+        {['封存过往', '躯壳与起航'].map((label, i) => <button key={label} type="button"
+          onClick={() => goTo(i + 1)} aria-current={step === i + 1 ? 'step' : undefined}>
+          <b>{step === 2 && i === 0 ? <Check size={16}/> : '0' + (i + 1)}</b>{label}
+        </button>)}
+      </nav>
+      {step === 1 ? <section key="past" className="chapter">
+        <div className="identity">
+          <TextField icon={LockKeyhole} label="封存真名" value={sealedTrueName} onChange={setSealedTrueName} choices={['林汐','沈鸢','云岚','苏黎','白芷','叶澄']}/>
+          <fieldset><legend><span><UsersRound/>昔日性别</span></legend>
+            <div className="gender">{genders.map(([id, label, Icon]) =>
+              <button key={id} type="button" aria-pressed={originGender === id} onClick={() => setOriginGender(id)}><Icon/>{label}</button>)}</div>
+          </fieldset>
+          <TextField icon={UserRound} label="现用名" value={activeName} onChange={setActiveName} choices={['艾莉娅','伊芙','蕾娜','西尔维','薇尔','露西亚']}/>
+          <TextField icon={Fingerprint} label="出厂代号" value={factoryCode} onChange={setFactoryCode}/>
+        </div>
+        <fieldset><legend><span><Feather/>过往身世</span></legend>
+          <div className="options origins">{ORIGIN_BACKGROUNDS.map(({id}) => {
+            const [label, Icon] = origins[id];
+            return <button key={id} type="button" onClick={() => setOrigin(id)} aria-pressed={originBackgroundId === id}>
+              <Icon/>{label}
+            </button>;
+          })}</div>
+          <div className="excerpt" aria-live="polite">
+            {originBackgroundId === 'custom' ?
+              <input aria-label="自定义身世" required pattern=".*\S.*" maxLength={100} placeholder="用一句话写下改造前的身份…" value={customOriginText} onChange={e => setCustomOriginText(e.target.value)}/> :
+              <p>{origin.summary}</p>}
+            <strong><Sparkles/>{origin.bonusDesc}</strong>
+          </div>
+        </fieldset>
+      </section> : <section key="future" className="chapter">
+        <fieldset><legend><span><Cog/>出厂躯壳</span></legend>
+          <div className="options">{FACTORY_CHASSIS_PRESETS.map(p => {
+            const [label, Icon] = frames[p.frame];
+            return <button key={p.frame} type="button" aria-pressed={p.frame === startingFrame} onClick={() => setFrame(p.frame)}>
+              <Icon/>{label}<small>{p.heightDesc} · {p.weightDesc.split('（')[0]}</small>
+            </button>;
+          })}</div>
+          <div className="excerpt" aria-live="polite"><p>{frame.summary}</p><strong><KeyRound/>{frame.heartLabel}</strong></div>
+        </fieldset>
+        <fieldset><legend><span><Anchor/>起航地点</span></legend>
+          <div className="options">{regions.map(({id,title,icon: Icon,hint}) =>
+            <button key={id} type="button" aria-pressed={id === startingRegionId} onClick={() => setRegion(id)}>
+              <Icon/>{title}<small>{hint}</small>
+            </button>)}</div>
+          <div className="excerpt" aria-live="polite"><p>{region.story}</p><strong><Shield/>{region.hint}</strong></div>
+        </fieldset>
+      </section>}
+      <footer>
+        {step === 2 && <button type="button" className="previous" onClick={() => goTo(1)}><ArrowLeft/>上一步</button>}
+        <button type="submit" className="gold-action">{step === 1 ? '下一步' : '封存记忆 · 唤醒机体'} <ArrowRight/></button>
+      </footer>
+    </form>}
+    <div className="engraving" aria-hidden="true"><i/><i/><i/><i/></div>
+  </main>;
 }

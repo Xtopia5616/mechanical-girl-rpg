@@ -10,60 +10,72 @@ interface RegionGeo {
   x: number;
   y: number;
   label: string;
-  path: string;
   accent: string;
+  labelOffsetX?: number;
 }
+
+/** public/atlas.webp 的原始像素尺寸，所有区域锚点均按此坐标系标注 */
+const ATLAS = { width: 1586, height: 992, centerX: 793, centerY: 496 } as const;
 
 const REGION_GEOS: RegionGeo[] = [
   {
     id: 'federation',
-    x: 245,
-    y: 410,
+    x: 248,
+    y: 488,
     label: '文明联邦',
-    path: 'M 110 340 Q 210 300 340 350 L 355 475 Q 245 520 135 470 Z',
     accent: '#38bdf8',
+    labelOffsetX: 14,
   },
   {
     id: 'port_nation',
-    x: 470,
-    y: 465,
+    x: 792,
+    y: 652,
     label: '独立港口国',
-    path: 'M 365 390 Q 470 365 565 415 L 555 525 Q 455 555 375 505 Z',
     accent: '#e6c57a',
   },
   {
     id: 'empire',
-    x: 705,
-    y: 390,
+    x: 1310,
+    y: 478,
     label: '独裁帝国',
-    path: 'M 575 305 Q 725 275 845 355 L 820 495 Q 690 520 580 465 Z',
     accent: '#f43f5e',
   },
   {
     id: 'dwarf_mountains',
-    x: 295,
-    y: 205,
+    x: 330,
+    y: 258,
     label: '矮人炉心山脉',
-    path: 'M 145 145 Q 290 95 435 160 L 420 280 Q 280 295 160 265 Z',
     accent: '#f59e0b',
   },
   {
     id: 'elf_forest',
-    x: 565,
-    y: 185,
+    x: 872,
+    y: 208,
     label: '精灵银叶密林',
-    path: 'M 445 135 Q 585 95 695 155 L 670 275 Q 550 290 455 255 Z',
     accent: '#34d399',
   },
   {
     id: 'orc_wasteland',
-    x: 780,
-    y: 195,
+    x: 1248,
+    y: 214,
     label: '北方荒原',
-    path: 'M 705 135 Q 830 110 905 190 L 870 295 Q 765 300 695 260 Z',
     accent: '#a78bfa',
   },
 ];
+
+function clampPanToBounds(
+  pan: { x: number; y: number },
+  zoom: number,
+  rect: { width: number; height: number },
+) {
+  const coverScale = Math.max(rect.width / ATLAS.width, rect.height / ATLAS.height);
+  const maxX = Math.max(0, (ATLAS.width * coverScale * zoom - rect.width) / 2);
+  const maxY = Math.max(0, (ATLAS.height * coverScale * zoom - rect.height) / 2);
+  return {
+    x: Math.max(-maxX, Math.min(maxX, pan.x)),
+    y: Math.max(-maxY, Math.min(maxY, pan.y)),
+  };
+}
 
 export function InteractiveWorldMap() {
   const {
@@ -75,9 +87,10 @@ export function InteractiveWorldMap() {
     exitDungeon,
   } = useGameStore();
 
-  const [zoom, setZoom] = useState(1.08);
+  const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [selectedRegion, setSelectedRegion] = useState<RegionId>(world.currentRegionId);
+  const mapRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef<{ active: boolean; startX: number; startY: number; origX: number; origY: number }>({
     active: false,
     startX: 0,
@@ -88,11 +101,15 @@ export function InteractiveWorldMap() {
 
   const handleWheel = (e: React.WheelEvent) => {
     e.preventDefault();
-    const next = Math.max(0.8, Math.min(2.4, zoom - e.deltaY * 0.0012));
-    setZoom(Number(next.toFixed(2)));
+    const next = Math.max(1, Math.min(2.4, zoom - e.deltaY * 0.0012));
+    const nextZoom = Number(next.toFixed(2));
+    const rect = mapRef.current?.getBoundingClientRect();
+    setZoom(nextZoom);
+    if (rect) setPan((prev) => clampPanToBounds(prev, nextZoom, rect));
   };
 
-  const handleMouseDown = (e: React.MouseEvent) => {
+  const handlePointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
     draggingRef.current = {
       active: true,
       startX: e.clientX,
@@ -102,26 +119,41 @@ export function InteractiveWorldMap() {
     };
   };
 
-  const handleMouseMove = (e: React.MouseEvent) => {
+  const handlePointerMove = (e: React.PointerEvent) => {
     if (!draggingRef.current.active) return;
-    setPan({
+    const nextPan = {
       x: draggingRef.current.origX + (e.clientX - draggingRef.current.startX),
       y: draggingRef.current.origY + (e.clientY - draggingRef.current.startY),
-    });
+    };
+    const rect = mapRef.current?.getBoundingClientRect();
+    setPan(rect ? clampPanToBounds(nextPan, zoom, rect) : nextPan);
   };
 
-  const handleMouseUp = () => {
+  const handlePointerUp = () => {
     draggingRef.current.active = false;
   };
 
   const focusRegion = (geo: RegionGeo) => {
     setSelectedRegion(geo.id);
-    setZoom(1.55);
-    setPan({ x: (500 - geo.x) * 1.1, y: (310 - geo.y) * 1.1 });
+    const nextZoom = 1.5;
+    const rect = mapRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0 || rect.height === 0) {
+      setZoom(nextZoom);
+      return;
+    }
+    // preserveAspectRatio="slice" 下的实际缩放比
+    const coverScale = Math.max(rect.width / ATLAS.width, rect.height / ATLAS.height);
+    const targetX = rect.width / 2;
+    const targetY = rect.height * 0.45;
+    setZoom(nextZoom);
+    setPan(clampPanToBounds({
+      x: targetX - rect.width / 2 - (geo.x - ATLAS.centerX) * coverScale * nextZoom,
+      y: targetY - rect.height / 2 - (geo.y - ATLAS.centerY) * coverScale * nextZoom,
+    }, nextZoom, rect));
   };
 
   const resetView = () => {
-    setZoom(1.05);
+    setZoom(1);
     setPan({ x: 0, y: 0 });
   };
 
@@ -206,133 +238,216 @@ export function InteractiveWorldMap() {
   const isCurrentRegion = selectedRegion === world.currentRegionId;
 
   return (
-    <div className="relative w-full h-[calc(100vh-128px)] min-h-[540px] brass-panel rounded-xl overflow-hidden select-none">
-      {/* 可缩放拖拽的古羊皮暗金手绘矢量大陆画布 */}
+    <div className="relative flex w-full h-[calc(100vh-128px)] min-h-[540px] gap-4">
+      {/* 可缩放拖拽的维多利亚手绘大陆地图册 */}
       <div
+        ref={mapRef}
         onWheel={handleWheel}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
-        className="w-full h-full cursor-grab active:cursor-grabbing bg-[#0b0e16]"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerLeave={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        className="relative flex-1 min-w-0 h-full brass-panel rounded-xl cursor-grab active:cursor-grabbing bg-[#080b10] overflow-hidden"
+        style={{ touchAction: 'none' }}
       >
         <svg
-          viewBox="0 0 1000 620"
-          className="w-full h-full transition-transform duration-200 ease-out"
+          viewBox={`0 0 ${ATLAS.width} ${ATLAS.height}`}
+          preserveAspectRatio="xMidYMid slice"
+          className="w-full h-full overflow-visible transition-transform duration-200 ease-out"
           style={{
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
             transformOrigin: 'center center',
           }}
         >
           <defs>
-            <radialGradient id="seaGlow" cx="50%" cy="52%" r="60%">
-              <stop offset="0%" stopColor="#162033" />
-              <stop offset="100%" stopColor="#090c13" />
-            </radialGradient>
-            <pattern id="mapGrid" width="48" height="48" patternUnits="userSpaceOnUse">
-              <path
-                d="M 48 0 L 0 0 0 48"
-                fill="none"
-                stroke="rgba(212,168,79,0.06)"
-                strokeWidth="0.8"
-              />
-            </pattern>
+            <filter id="mapPinGlow" x="-40%" y="-80%" width="180%" height="260%">
+              <feGaussianBlur stdDeviation="4" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
           </defs>
 
-          <rect width="1000" height="620" fill="url(#seaGlow)" />
-          <rect width="1000" height="620" fill="url(#mapGrid)" />
-
-          {/* 复古罗盘星象线 */}
-          <g stroke="rgba(212,168,79,0.12)" fill="none">
-            <circle cx="500" cy="310" r="240" strokeDasharray="4 6" />
-            <circle cx="500" cy="310" r="140" />
-            <line x1="120" y1="310" x2="880" y2="310" strokeDasharray="3 8" />
-            <line x1="500" y1="40" x2="500" y2="580" strokeDasharray="3 8" />
-          </g>
-
-          {/* 区域航线与陆路连线 */}
-          <g stroke="rgba(230,197,122,0.28)" strokeWidth="1.5" strokeDasharray="5 5" fill="none">
-            <path d="M 245 410 Q 360 455 470 465" />
-            <path d="M 470 465 Q 590 450 705 390" />
-            <path d="M 245 410 Q 260 310 295 205" />
-            <path d="M 470 465 Q 520 320 565 185" />
-            <path d="M 705 390 Q 750 295 780 195" />
-          </g>
+          <image
+            href="/atlas.webp"
+            x="0"
+            y="0"
+            width={ATLAS.width}
+            height={ATLAS.height}
+            preserveAspectRatio="none"
+          />
 
           {/* 神秘城市云雾禁地（极北迷雾传闻） */}
-          <g opacity="0.55">
-            <ellipse cx="500" cy="64" rx="110" ry="30" fill="rgba(56,189,248,0.08)" stroke="rgba(56,189,248,0.25)" strokeDasharray="3 4" />
-            <text x="500" y="68" textAnchor="middle" fill="#7dd3fc" fontSize="11" letterSpacing="4">
+          <g opacity="0.78" pointerEvents="none" transform="translate(600, 150)">
+            <rect
+              x="-148"
+              y="-27"
+              width="296"
+              height="38"
+              rx="19"
+              fill="rgba(7,12,18,0.58)"
+              stroke="rgba(125,211,252,0.36)"
+              strokeDasharray="4 5"
+            />
+            <text
+              x="0"
+              y="-1"
+              textAnchor="middle"
+              fill="#a5dcf7"
+              fontSize="17"
+              letterSpacing="3"
+              style={{ fontFamily: 'var(--display)' }}
+            >
               迷雾深处 · 神秘城市传闻
             </text>
           </g>
 
-          {/* 六大区域手绘板块 */}
+          {/* 六大区域锚点（锚点坐标与 public/atlas.webp 手绘地标一一对应） */}
           {REGION_GEOS.map((geo) => {
             const isSel = selectedRegion === geo.id;
             const isHere = world.currentRegionId === geo.id;
             const exp = world.regionalExposure[geo.id];
+            const plateWidth = geo.label.length * 18 + 32;
             return (
               <g
                 key={geo.id}
+                role="button"
+                tabIndex={0}
+                aria-label={`查看${geo.label}地区详情`}
+                aria-pressed={isSel}
                 onClick={(e) => {
                   e.stopPropagation();
                   focusRegion(geo);
                 }}
-                className="cursor-pointer group"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    focusRegion(geo);
+                  }
+                }}
+                className="cursor-pointer outline-none focus-visible:drop-shadow-[0_0_14px_rgba(234,196,134,0.75)]"
               >
-                <path
-                  d={geo.path}
-                  fill={isSel ? 'rgba(212,168,79,0.2)' : 'rgba(30,36,52,0.72)'}
-                  stroke={isSel ? '#e6c57a' : isHere ? '#38bdf8' : 'rgba(212,168,79,0.42)'}
-                  strokeWidth={isSel ? 2.4 : 1.4}
-                />
                 {/* 暴露警戒光晕 */}
                 {exp >= 40 && (
                   <circle
                     cx={geo.x}
                     cy={geo.y}
-                    r="28"
-                    fill="rgba(244,63,94,0.16)"
-                    stroke="rgba(244,63,94,0.45)"
+                    r="50"
+                    fill="rgba(244,63,94,0.12)"
+                    stroke="rgba(244,63,94,0.48)"
+                    strokeWidth="1.6"
+                    strokeDasharray="5 7"
                   />
                 )}
+                {/* 选中聚焦光环 */}
+                {isSel && (
+                  <>
+                    <circle
+                      cx={geo.x}
+                      cy={geo.y}
+                      r="34"
+                      fill="rgba(234,196,134,0.12)"
+                      stroke="#eac486"
+                      strokeWidth="1.6"
+                    />
+                    <circle
+                      cx={geo.x}
+                      cy={geo.y}
+                      r="48"
+                      fill="none"
+                      stroke="rgba(234,196,134,0.42)"
+                      strokeWidth="1"
+                      strokeDasharray="3 7"
+                    />
+                  </>
+                )}
+                {/* 手绘地名牌 */}
+                <g transform={`translate(${geo.x + (geo.labelOffsetX ?? 0)}, ${geo.y - 72})`} filter="url(#mapPinGlow)">
+                  <rect
+                    x={-plateWidth / 2}
+                    y="-36"
+                    width={plateWidth}
+                    height="36"
+                    rx="5"
+                    fill={isSel ? 'rgba(30,25,16,0.94)' : 'rgba(8,11,16,0.8)'}
+                    stroke={isSel ? '#eac486' : 'rgba(210,174,109,0.48)'}
+                    strokeWidth={isSel ? 1.6 : 1}
+                  />
+                  <path
+                    d="M -7 -1 L 0 7 L 7 -1 Z"
+                    fill={isSel ? '#eac486' : 'rgba(210,174,109,0.62)'}
+                  />
+                  <text
+                    x="0"
+                    y="-11"
+                    textAnchor="middle"
+                    fill={isSel ? '#fbe9c2' : '#e9dfcc'}
+                    fontSize="18"
+                    fontWeight="600"
+                    letterSpacing="1"
+                    style={{ fontFamily: 'var(--display)' }}
+                  >
+                    {geo.label}
+                  </text>
+                </g>
                 {/* 区域主锚点 */}
                 <circle
                   cx={geo.x}
                   cy={geo.y}
-                  r={isHere ? 7 : 5}
-                  fill={isHere ? '#38bdf8' : geo.accent}
-                  stroke="#0b0e16"
-                  strokeWidth="2"
+                  r={isHere ? 12 : 9}
+                  fill={isHere ? '#7dd3fc' : geo.accent}
+                  stroke="#080b10"
+                  strokeWidth="2.6"
                 />
-                <text
-                  x={geo.x}
-                  y={geo.y - 14}
-                  textAnchor="middle"
-                  fill={isSel ? '#f7e4b6' : '#cbd5e1'}
-                  fontSize="13"
-                  fontWeight="600"
-                  style={{ fontFamily: 'Georgia, Songti SC, serif' }}
-                >
-                  {geo.label}
-                </text>
                 {isHere && (
-                  <text x={geo.x} y={geo.y + 20} textAnchor="middle" fill="#7dd3fc" fontSize="10">
-                    ● 当前所在
-                  </text>
+                  <>
+                    <circle
+                      cx={geo.x}
+                      cy={geo.y}
+                      r="19"
+                      fill="none"
+                      stroke="rgba(125,211,252,0.55)"
+                      strokeWidth="1.4"
+                    />
+                    <text
+                      x={geo.x}
+                      y={geo.y + 38}
+                      textAnchor="middle"
+                      fill="#bae6fd"
+                      fontSize="16"
+                      stroke="#05080c"
+                      strokeWidth="4"
+                      paintOrder="stroke"
+                      style={{ fontFamily: 'var(--display)' }}
+                    >
+                      ● 当前所在
+                    </text>
+                  </>
                 )}
               </g>
             );
           })}
         </svg>
+
+        {/* 手绘插画上的暗角与上下渐隐，保证悬浮控制条和详情卡可读 */}
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_44%,rgba(5,8,12,0.72)_100%)]" />
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-[#06090d]/75 to-transparent" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#06090d]/65 to-transparent" />
       </div>
 
       {/* 左上角：地图缩放控制仪 */}
       <div className="absolute top-4 left-4 flex items-center gap-1.5 bg-[#0d111b]/88 backdrop-blur-md border border-brass-500/35 rounded-lg p-1.5">
         <button
           type="button"
-          onClick={() => setZoom((z) => Math.min(2.4, Number((z + 0.25).toFixed(2))))}
+          onClick={() => {
+            const nextZoom = Math.min(2.4, Number((zoom + 0.25).toFixed(2)));
+            const rect = mapRef.current?.getBoundingClientRect();
+            setZoom(nextZoom);
+            if (rect) setPan((prev) => clampPanToBounds(prev, nextZoom, rect));
+          }}
           className="p-1.5 rounded hover:bg-brass-500/20 text-brass-200"
           title="放大地图"
         >
@@ -340,7 +455,12 @@ export function InteractiveWorldMap() {
         </button>
         <button
           type="button"
-          onClick={() => setZoom((z) => Math.max(0.8, Number((z - 0.25).toFixed(2))))}
+          onClick={() => {
+            const nextZoom = Math.max(1, Number((zoom - 0.25).toFixed(2)));
+            const rect = mapRef.current?.getBoundingClientRect();
+            setZoom(nextZoom);
+            if (rect) setPan((prev) => clampPanToBounds(prev, nextZoom, rect));
+          }}
           className="p-1.5 rounded hover:bg-brass-500/20 text-brass-200"
           title="缩小地图"
         >
@@ -354,13 +474,33 @@ export function InteractiveWorldMap() {
         >
           <LocateFixed className="w-4 h-4" />
         </button>
-        <span className="text-[11px] font-mono text-slate-400 px-2">
+        <span className="hidden sm:inline text-[11px] font-mono text-slate-400 px-2">
           {Math.round(zoom * 100)}% · 滚轮缩放 / 拖拽平移
         </span>
       </div>
 
       {/* 右侧：悬浮羊皮暗金区域详情与据点卡 */}
-      <div className="absolute top-4 right-4 bottom-4 w-80 md:w-96 brass-panel rounded-xl p-4 bg-[#0d111b]/92 backdrop-blur-md flex flex-col gap-3 overflow-y-auto">
+      <div className="absolute left-3 right-3 bottom-3 max-h-[46%] xl:static xl:h-full xl:w-80 xl:shrink-0 xl:max-h-none xl:min-h-0 brass-panel rounded-xl p-4 bg-[#0d111b]/92 backdrop-blur-md flex flex-col gap-3 overflow-y-auto">
+        <div className="flex flex-wrap gap-1.5 border-b border-brass-500/20 pb-2.5" role="group" aria-label="切换大陆区域">
+          {REGION_GEOS.map((geo) => {
+            const active = selectedRegion === geo.id;
+            return (
+              <button
+                key={geo.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => focusRegion(geo)}
+                className={`px-2 py-1 rounded border text-[10px] transition ${
+                  active
+                    ? 'border-brass-300 bg-brass-500/20 text-brass-100'
+                    : 'border-slate-700 bg-slate-950/50 text-slate-300 hover:border-brass-400/60 hover:text-brass-200'
+                }`}
+              >
+                {geo.label}
+              </button>
+            );
+          })}
+        </div>
         <div className="border-b border-brass-500/25 pb-2.5">
           <div className="flex items-center justify-between">
             <h3 className="font-serif-display text-lg text-brass-200">{card.name}</h3>
